@@ -47,7 +47,8 @@ Writes directly to Rekordbox’s `master.db`. Fastest and keeps everything in on
 - **Rekordbox must be fully closed** before syncing.
 - Use **Match by filename if path differs** when MIK and Rekordbox store different paths for the same file (common with cloud libraries).
 - **Import tracks missing from Rekordbox** registers audio files on disk that are not in your library yet (DB and XML sync).
-- **Sync MIK cue points** (DB sync) copies Mixed In Key energy markers onto tracks that do not already have cues.
+- **Sync MIK cue points** (DB sync) writes Mixed In Key energy markers as memory cues.
+- **Replace existing memory cues** (default on) clears prior Kind=0 memory cues first, then writes the full MIK set. This fixes Rekordbox XML imports that only keep a single memory cue. Hot cues are left alone.
 - **Restore tracks Rekordbox marked missing** clears the “missing file” flag when the audio file still exists on disk.
 
 ### XML sync (alternative)
@@ -114,6 +115,7 @@ python mik_sync.py gui
 | `--basename-fallback` | Match by filename if full path fails |
 | `--no-import-missing` | Skip importing tracks not already in Rekordbox |
 | `--no-sync-cues` | DB only: skip copying MIK energy cue points |
+| `--no-replace-cues` | DB only: only add memory cues when none exist (default replaces) |
 | `--mik-db PATH` | Custom path to `Collection11.mikdb` |
 | `--dry-run` | Preview track counts only |
 | `--no-restore-hidden` | DB only: skip clearing Rekordbox “missing” flag |
@@ -235,9 +237,11 @@ Unmatched files are listed in the log — usually the file is not on disk at the
 
 ## MIK cue points vs playlists
 
-**Database sync** can copy MIK energy cue points into Rekordbox as memory cues (comments like `Energy 6`) for tracks that do not already have cues. Tracks that already have cues are left unchanged.
+**Database sync** writes MIK energy cue points into Rekordbox as memory cues (comments like `Energy 6`). By default it **replaces** existing memory cues so a partial XML import (often one leftover cue) does not block the full MIK set. Hot cues are not modified.
 
-**Mixed In Key → Export Cue Points → Rekordbox** is still useful if you want MIK’s full export (including hot cues). This tool focuses on playlist order plus filling missing memory cues on DB sync.
+Turn off **Replace existing memory cues** (or pass `--no-replace-cues`) if you only want to fill tracks that have zero memory cues.
+
+**Mixed In Key → Export Cue Points → Rekordbox** is still useful if you want MIK’s full export (including hot cues). This tool focuses on playlist order plus reliable memory-cue sync via `master.db`.
 
 ---
 

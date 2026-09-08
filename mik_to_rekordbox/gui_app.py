@@ -117,6 +117,7 @@ class MikSyncApp(tk.Tk):
         self._import_missing = tk.BooleanVar(value=True)
         self._restore = tk.BooleanVar(value=True)
         self._sync_cues = tk.BooleanVar(value=True)
+        self._replace_cues = tk.BooleanVar(value=True)
         self._keep = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             opts,
@@ -130,35 +131,41 @@ class MikSyncApp(tk.Tk):
         ).grid(row=3, column=0, sticky="w", pady=(4, 0))
         ttk.Checkbutton(
             opts,
-            text="Sync MIK cue points (if track has none)",
+            text="Sync MIK cue points as memory cues",
             variable=self._sync_cues,
         ).grid(row=4, column=0, sticky="w", pady=(4, 0))
         ttk.Checkbutton(
             opts,
+            text="Replace existing memory cues",
+            variable=self._replace_cues,
+        ).grid(row=5, column=0, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(
+            opts,
             text="Restore tracks Rekordbox marked missing",
             variable=self._restore,
-        ).grid(row=5, column=0, sticky="w", pady=(4, 0))
+        ).grid(row=6, column=0, sticky="w", pady=(4, 0))
         ttk.Checkbutton(
             opts,
             text="Append instead of replacing playlist",
             variable=self._keep,
-        ).grid(row=6, column=0, sticky="w", pady=(4, 0))
+        ).grid(row=7, column=0, sticky="w", pady=(4, 0))
 
-        ttk.Label(opts, text="Rekordbox folder").grid(row=7, column=0, sticky="w", pady=(12, 0))
+        ttk.Label(opts, text="Rekordbox folder").grid(row=8, column=0, sticky="w", pady=(12, 0))
         self._parent_folder = tk.StringVar(value=MIK_SYNC_FOLDER)
         ttk.Entry(opts, textvariable=self._parent_folder).grid(
-            row=8, column=0, sticky="ew", pady=(2, 0)
+            row=9, column=0, sticky="ew", pady=(2, 0)
         )
 
         hint = (
             f"Database sync: {rekordbox_quit_hint()} before syncing.\n"
             "XML sync: export collection XML from Rekordbox first.\n"
             "Import missing: adds files into Rekordbox automatically.\n"
-            "Sync cues: copies MIK energy markers onto tracks with no cues.\n"
+            "Sync cues: writes MIK energy markers as memory cues (DB only).\n"
+            "Replace memory cues: clears Kind=0 cues first (fixes partial XML imports).\n"
             "Stage missing: copies missing files to a folder for manual reimport."
         )
         ttk.Label(opts, text=hint, wraplength=280, foreground="#555").grid(
-            row=9, column=0, sticky="w", pady=(12, 0)
+            row=10, column=0, sticky="w", pady=(12, 0)
         )
 
         log_frame = ttk.LabelFrame(root, text="Log", padding=6)
@@ -326,6 +333,7 @@ class MikSyncApp(tk.Tk):
                         import_missing=self._import_missing.get(),
                         restore_hidden=self._restore.get(),
                         sync_cues=self._sync_cues.get(),
+                        replace_cues=self._replace_cues.get(),
                     )
                     lines, code = format_sync_report(report, method=method_label)
                     for line in lines:

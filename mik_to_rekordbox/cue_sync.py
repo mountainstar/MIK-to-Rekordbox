@@ -24,18 +24,36 @@ FRAMES_PER_SEC = 150
 class CueSyncResult:
     path: str
     cues_written: int
+    cues_removed: int = 0
     skipped_existing: bool = False
 
 
-def _has_memory_cues(db: Rekordbox6Database, content_id: int | str) -> bool:
+def _cue_kind(cue) -> int | None:
+    raw = getattr(cue, "Kind", None)
+    if raw is None:
+        return None
+    return int(raw)
+
+
+def _iter_memory_cues(db: Rekordbox6Database, content_id: int | str):
     for cue in db.get_cue(ContentID=str(content_id)):
-        if int(getattr(cue, "Kind", -1) or 0) == MEMORY_CUE_KIND:
-            return True
-        # Some exports use Kind None/0 only; also treat Energy comments as present.
-        comment = getattr(cue, "Comment", None) or ""
-        if str(comment).startswith("Energy"):
-            return True
-    return False
+        if _cue_kind(cue) == MEMORY_CUE_KIND:
+            yield cue
+
+
+def _has_memory_cues(db: Rekordbox6Database, content_id: int | str) -> bool:
+    """True only when Kind=0 memory cues exist (hot cues with Energy names do not count)."""
+    return any(True for _ in _iter_memory_cues(db, content_id))
+
+
+def _delete_memory_cues(db: Rekordbox6Database, content_id: int | str) -> int:
+    removed = 0
+    for cue in list(_iter_memory_cues(db, content_id)):
+        db.delete(cue)
+        removed += 1
+    if removed:
+        db.flush()
+    return removed
 
 
 def _msec_and_frame(time_sec: float) -> tuple[int, int]:
@@ -50,14 +68,24 @@ def write_mik_cues_to_content(
     cues: list[MikCue],
     *,
     only_if_empty: bool = True,
+    replace_existing: bool = False,
 ) -> CueSyncResult:
-    """Write MIK cues as Rekordbox memory cues on *content*."""
+    """Write MIK cues as Rekordbox memory cues on *content*.
+
+    *replace_existing* deletes existing Kind=0 memory cues first, then writes
+    all MIK cues. Use this when XML import left a single stale memory cue.
+    Hot cues (Kind 1–8) are left untouched.
+    """
     path = getattr(content, "FolderPath", None) or ""
     if not cues:
         return CueSyncResult(path=path, cues_written=0)
 
     content_id = content.ID
-    if only_if_empty and _has_memory_cues(db, content_id):
+    removed = 0
+
+    if replace_existing:
+        removed = _delete_memory_cues(db, content_id)
+    elif only_if_empty and _has_memory_cues(db, content_id):
         return CueSyncResult(path=path, cues_written=0, skipped_existing=True)
 
     content_uuid = getattr(content, "UUID", None) or str(uuid4())
@@ -97,7 +125,11 @@ def write_mik_cues_to_content(
 
     if written:
         db.flush()
-    return CueSyncResult(path=path, cues_written=written)
+    return CueSyncResult(
+        path=path,
+        cues_written=written,
+        cues_removed=removed,
+    )
 
 
 def sync_cues_for_tracks(
@@ -106,6 +138,7 @@ def sync_cues_for_tracks(
     cues_by_path: dict[str, list[MikCue]],
     *,
     only_if_empty: bool = True,
+    replace_existing: bool = False,
 ) -> list[CueSyncResult]:
     """Sync MIK cues onto matched Rekordbox content IDs."""
     results: list[CueSyncResult] = []
@@ -120,6 +153,7 @@ def sync_cues_for_tracks(
                 content,
                 cues,
                 only_if_empty=only_if_empty,
+                replace_existing=replace_existing,
             )
         )
     return results

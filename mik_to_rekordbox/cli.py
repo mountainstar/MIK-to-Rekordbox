@@ -113,6 +113,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                 import_missing=not args.no_import_missing,
                 restore_hidden=not args.no_restore_hidden,
                 sync_cues=not args.no_sync_cues,
+                replace_cues=not args.no_replace_cues,
                 commit=not args.no_commit,
             )
             code = _print_report(report, method="rekordbox database")
@@ -218,6 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-sync-cues",
         action="store_true",
         help="DB method only: do not copy MIK energy cue points into Rekordbox",
+    )
+    sync_parser.add_argument(
+        "--no-replace-cues",
+        action="store_true",
+        help="DB method only: only add memory cues when a track has none (default: replace)",
     )
     sync_parser.set_defaults(func=cmd_sync)
 

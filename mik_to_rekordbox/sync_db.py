@@ -42,6 +42,7 @@ class DbSyncReport:
     restored_hidden: list[str] = field(default_factory=list)
     imported_paths: list[str] = field(default_factory=list)
     cues_written: int = 0
+    cues_removed: int = 0
     cues_skipped_existing: int = 0
 
 
@@ -118,6 +119,7 @@ def sync_playlist_to_db(
     import_missing: bool = True,
     restore_hidden: bool = True,
     sync_cues: bool = True,
+    replace_cues: bool = True,
     commit: bool = True,
 ) -> DbSyncReport:
     """Create or replace a Rekordbox playlist from MIK track order."""
@@ -164,15 +166,18 @@ def sync_playlist_to_db(
         db.add_to_playlist(playlist, content)
 
     cues_written = 0
+    cues_removed = 0
     cues_skipped = 0
     if sync_cues and match.resolved:
         for result in sync_cues_for_tracks(
             db,
             match.resolved,
             tracks.cues,
-            only_if_empty=True,
+            only_if_empty=not replace_cues,
+            replace_existing=replace_cues,
         ):
             cues_written += result.cues_written
+            cues_removed += result.cues_removed
             if result.skipped_existing:
                 cues_skipped += 1
 
@@ -196,5 +201,6 @@ def sync_playlist_to_db(
         restored_hidden=restored_hidden,
         imported_paths=match.imported_paths,
         cues_written=cues_written,
+        cues_removed=cues_removed,
         cues_skipped_existing=cues_skipped,
     )

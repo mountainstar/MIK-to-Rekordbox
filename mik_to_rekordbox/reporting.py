@@ -37,9 +37,12 @@ def format_sync_report(report, *, method: str) -> tuple[list[str], int]:
     cues_written = getattr(report, "cues_written", None)
     if cues_written:
         lines.append(f"MIK cue points written: {cues_written}")
+    cues_removed = getattr(report, "cues_removed", None)
+    if cues_removed:
+        lines.append(f"Old memory cues removed: {cues_removed}")
     cues_skipped = getattr(report, "cues_skipped_existing", None)
     if cues_skipped:
-        lines.append(f"Tracks already had cues (left unchanged): {cues_skipped}")
+        lines.append(f"Tracks already had memory cues (left unchanged): {cues_skipped}")
 
     restored = getattr(report, "restored_hidden", None)
     if restored:
