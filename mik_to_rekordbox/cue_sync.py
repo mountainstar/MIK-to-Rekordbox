@@ -96,7 +96,8 @@ def write_mik_cues_to_content(
         msec, frame = _msec_and_frame(cue.time_sec)
         energy = cue.energy_level
         comment = f"Energy {energy}" if energy is not None else (cue.name or "MIK Cue")
-        cue_id = db.generate_unused_id(tables.DjmdCue)
+        # master.db stores DjmdCue.ID as TEXT; generate_unused_id often returns int.
+        cue_id = str(db.generate_unused_id(tables.DjmdCue))
         row = tables.DjmdCue.create(
             ID=cue_id,
             ContentID=str(content_id),
