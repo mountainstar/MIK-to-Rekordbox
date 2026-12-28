@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
 import sqlite3
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -72,23 +74,37 @@ def _detect_schema(conn: sqlite3.Connection) -> str:
     )
 
 
+def _snapshot_mik_db(src: Path) -> tuple[tempfile.TemporaryDirectory[str], Path]:
+    """Copy the live store so SQLite can read it without writing beside MIK's file."""
+    tmp = tempfile.TemporaryDirectory(prefix="mik-db-")
+    dest = Path(tmp.name) / src.name
+    shutil.copy2(src, dest)
+    wal = Path(str(src) + "-wal")
+    if wal.exists() and wal.stat().st_size > 0:
+        shutil.copy2(wal, Path(str(dest) + "-wal"))
+    return tmp, dest
+
+
 class MikReader:
     def __init__(self, db_path: Path | str = DEFAULT_MIK_DB) -> None:
         self.db_path = Path(db_path)
         if not self.db_path.exists():
             raise FileNotFoundError(f"Mixed In Key database not found: {self.db_path}")
+        self._snapshot: tempfile.TemporaryDirectory[str] | None = None
+        self._snapshot_path: Path | None = None
+
+    def _ensure_snapshot(self) -> Path:
+        if self._snapshot_path is None:
+            self._snapshot, self._snapshot_path = _snapshot_mik_db(self.db_path)
+        return self._snapshot_path
 
     def _connect(self) -> sqlite3.Connection:
-        # MIK keeps the store open (WAL). busy_timeout waits on its lock;
-        # read_uncommitted helps see playlist edits before MIK finishes a checkpoint.
-        conn = sqlite3.connect(
-            f"file:{self.db_path}?mode=ro",
-            uri=True,
-            timeout=5.0,
-        )
+        # Read a private copy: MIK's WAL store may refuse a read-only open when
+        # SQLite cannot create the -shm file next to the live database.
+        path = self._ensure_snapshot()
+        conn = sqlite3.connect(path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA read_uncommitted = 1")
         conn.create_collation("MIK_NOCASE", _mik_nocase)
         return conn
 

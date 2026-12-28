@@ -176,6 +176,19 @@ def test_mik12_preserves_playlist_order_and_cues(tmp_path: Path) -> None:
     assert cues[0].energy_level == 6
 
 
+def test_mik12_reads_wal_database(tmp_path: Path) -> None:
+    db = tmp_path / "store.mik12db"
+    _write_mik12_db(db)
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("INSERT INTO collections (id, name, is_folder, is_library) VALUES (4, 'Peak', 0, 0)")
+    conn.commit()
+    conn.close()
+
+    names = [p.name for p in MikReader(db).list_playlists()]
+    assert names == ["Peak", "Warmup"]
+
+
 def test_mik11_reader_still_works(tmp_path: Path) -> None:
     db = tmp_path / "Collection11.mikdb"
     _write_mik11_db(db)
