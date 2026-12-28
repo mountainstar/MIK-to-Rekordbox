@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .paths import extract_mik_path
+from .paths import extract_mik_path, normalize_path
 from .platform_paths import DEFAULT_MIK_DB
 
 
@@ -46,6 +46,32 @@ class MikPlaylistTracks:
     cues: dict[str, list[MikCue]] = field(default_factory=dict)
 
 
+def _mik_nocase(left: str | None, right: str | None) -> int:
+    """SQLite collation used by Mixed In Key 12 indexes."""
+    a = (left or "").casefold()
+    b = (right or "").casefold()
+    return (a > b) - (a < b)
+
+
+def _table_names(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'"
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def _detect_schema(conn: sqlite3.Connection) -> str:
+    tables = _table_names(conn)
+    if {"songs", "collections", "collection_songs"} <= tables:
+        return "mik12"
+    if {"ZSONG", "ZCOLLECTION"} <= tables:
+        return "mik11"
+    raise ValueError(
+        "Unrecognized Mixed In Key database schema. "
+        "Expected MIK 12 (songs/collections) or MIK 11 (ZSONG/ZCOLLECTION)."
+    )
+
+
 class MikReader:
     def __init__(self, db_path: Path | str = DEFAULT_MIK_DB) -> None:
         self.db_path = Path(db_path)
@@ -53,7 +79,7 @@ class MikReader:
             raise FileNotFoundError(f"Mixed In Key database not found: {self.db_path}")
 
     def _connect(self) -> sqlite3.Connection:
-        # MIK keeps Collection11.mikdb open (WAL). busy_timeout waits on its lock;
+        # MIK keeps the store open (WAL). busy_timeout waits on its lock;
         # read_uncommitted helps see playlist edits before MIK finishes a checkpoint.
         conn = sqlite3.connect(
             f"file:{self.db_path}?mode=ro",
@@ -63,17 +89,26 @@ class MikReader:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 5000")
         conn.execute("PRAGMA read_uncommitted = 1")
+        conn.create_collation("MIK_NOCASE", _mik_nocase)
         return conn
 
     def list_playlists(self, *, include_folders: bool = False) -> list[MikPlaylist]:
         with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT Z_PK, ZNAME, ZISFOLDER, ZPARENTCOLLECTION, ZEMOJI
-                FROM ZCOLLECTION
-                ORDER BY ZISFOLDER DESC, ZNAME COLLATE NOCASE
-                """
-            ).fetchall()
+            schema = _detect_schema(conn)
+            if schema == "mik12":
+                return self._list_playlists_mik12(conn, include_folders=include_folders)
+            return self._list_playlists_mik11(conn, include_folders=include_folders)
+
+    def _list_playlists_mik11(
+        self, conn: sqlite3.Connection, *, include_folders: bool
+    ) -> list[MikPlaylist]:
+        rows = conn.execute(
+            """
+            SELECT Z_PK, ZNAME, ZISFOLDER, ZPARENTCOLLECTION, ZEMOJI
+            FROM ZCOLLECTION
+            ORDER BY ZISFOLDER DESC, ZNAME COLLATE NOCASE
+            """
+        ).fetchall()
         playlists: list[MikPlaylist] = []
         for row in rows:
             if row["Z_PK"] == 1:
@@ -88,6 +123,34 @@ class MikReader:
                     is_folder=is_folder,
                     parent_id=row["ZPARENTCOLLECTION"],
                     emoji=row["ZEMOJI"],
+                )
+            )
+        return playlists
+
+    def _list_playlists_mik12(
+        self, conn: sqlite3.Connection, *, include_folders: bool
+    ) -> list[MikPlaylist]:
+        rows = conn.execute(
+            """
+            SELECT id, name, is_folder, parent_id, emoji, is_library
+            FROM collections
+            ORDER BY is_folder DESC, name COLLATE NOCASE
+            """
+        ).fetchall()
+        playlists: list[MikPlaylist] = []
+        for row in rows:
+            if row["is_library"]:
+                continue
+            is_folder = bool(row["is_folder"])
+            if is_folder and not include_folders:
+                continue
+            playlists.append(
+                MikPlaylist(
+                    id=row["id"],
+                    name=row["name"] or "",
+                    is_folder=is_folder,
+                    parent_id=row["parent_id"],
+                    emoji=row["emoji"],
                 )
             )
         return playlists
@@ -111,54 +174,121 @@ class MikReader:
             raise ValueError(f"{playlist.name!r} is a folder, not a playlist")
 
         with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT
-                    s.Z_PK,
-                    s.ZBOOKMARKDATA,
-                    s.ZNAME,
-                    s.ZARTIST,
-                    s.ZALBUM,
-                    s.ZGENRE,
-                    s.ZKEY,
-                    s.ZTAGKEY,
-                    s.ZTEMPO,
-                    s.ZBITRATE,
-                    s.ZSAMPLERATE
-                FROM Z_1SONGS j
-                JOIN ZSONG s ON j.Z_5SONGS = s.Z_PK
-                WHERE j.Z_1COLLECTIONS = ?
-                ORDER BY j.Z_FOK_5SONGS
-                """,
-                (playlist.id,),
-            ).fetchall()
+            schema = _detect_schema(conn)
+            if schema == "mik12":
+                rows, cues_by_song = self._playlist_rows_mik12(conn, playlist.id)
+                return self._tracks_from_mik12_rows(playlist, rows, cues_by_song)
+            rows, cues_by_song = self._playlist_rows_mik11(conn, playlist.id)
+            return self._tracks_from_mik11_rows(playlist, rows, cues_by_song)
 
-            song_ids = [row["Z_PK"] for row in rows]
-            cues_by_song: dict[int, list[MikCue]] = {sid: [] for sid in song_ids}
-            if song_ids:
-                placeholders = ",".join("?" * len(song_ids))
-                cue_rows = conn.execute(
-                    f"""
-                    SELECT ZSONG, ZTIME, ZENERGYLEVEL, ZNAME
-                    FROM ZCUEPOINT
-                    WHERE ZSONG IN ({placeholders})
-                    ORDER BY ZTIME
-                    """,
-                    song_ids,
-                ).fetchall()
-                for cue in cue_rows:
-                    sid = cue["ZSONG"]
-                    if sid is None or sid not in cues_by_song:
-                        continue
-                    energy = cue["ZENERGYLEVEL"]
-                    cues_by_song[sid].append(
-                        MikCue(
-                            time_sec=float(cue["ZTIME"] or 0.0),
-                            energy_level=int(energy) if energy is not None else None,
-                            name=cue["ZNAME"] or None,
-                        )
-                    )
+    def _playlist_rows_mik11(
+        self, conn: sqlite3.Connection, playlist_id: int
+    ) -> tuple[list[sqlite3.Row], dict[int, list[MikCue]]]:
+        rows = conn.execute(
+            """
+            SELECT
+                s.Z_PK,
+                s.ZBOOKMARKDATA,
+                s.ZNAME,
+                s.ZARTIST,
+                s.ZALBUM,
+                s.ZGENRE,
+                s.ZKEY,
+                s.ZTAGKEY,
+                s.ZTEMPO,
+                s.ZBITRATE,
+                s.ZSAMPLERATE
+            FROM Z_1SONGS j
+            JOIN ZSONG s ON j.Z_5SONGS = s.Z_PK
+            WHERE j.Z_1COLLECTIONS = ?
+            ORDER BY j.Z_FOK_5SONGS
+            """,
+            (playlist_id,),
+        ).fetchall()
+        song_ids = [row["Z_PK"] for row in rows]
+        cues_by_song = self._cues_for_songs(
+            conn,
+            song_ids,
+            """
+            SELECT ZSONG AS song_id, ZTIME AS time, ZENERGYLEVEL AS energy_level, ZNAME AS name
+            FROM ZCUEPOINT
+            WHERE ZSONG IN ({placeholders})
+            ORDER BY ZTIME
+            """,
+        )
+        return rows, cues_by_song
 
+    def _playlist_rows_mik12(
+        self, conn: sqlite3.Connection, playlist_id: int
+    ) -> tuple[list[sqlite3.Row], dict[int, list[MikCue]]]:
+        rows = conn.execute(
+            """
+            SELECT
+                s.id,
+                s.file_path,
+                s.mac_bookmark,
+                s.name,
+                s.artist,
+                s.album,
+                s.genre,
+                s.key,
+                s.tempo,
+                s.bitrate,
+                s.sample_rate
+            FROM collection_songs cs
+            JOIN songs s ON cs.song_id = s.id
+            WHERE cs.collection_id = ?
+            ORDER BY cs.sequence IS NULL, cs.sequence, s.id
+            """,
+            (playlist_id,),
+        ).fetchall()
+        song_ids = [row["id"] for row in rows]
+        cues_by_song = self._cues_for_songs(
+            conn,
+            song_ids,
+            """
+            SELECT song_id, time, energy_level, name
+            FROM cue_points
+            WHERE song_id IN ({placeholders})
+            ORDER BY time
+            """,
+        )
+        return rows, cues_by_song
+
+    def _cues_for_songs(
+        self,
+        conn: sqlite3.Connection,
+        song_ids: list[int],
+        query_template: str,
+    ) -> dict[int, list[MikCue]]:
+        cues_by_song: dict[int, list[MikCue]] = {sid: [] for sid in song_ids}
+        if not song_ids:
+            return cues_by_song
+        placeholders = ",".join("?" * len(song_ids))
+        cue_rows = conn.execute(
+            query_template.format(placeholders=placeholders),
+            song_ids,
+        ).fetchall()
+        for cue in cue_rows:
+            sid = cue["song_id"]
+            if sid is None or sid not in cues_by_song:
+                continue
+            energy = cue["energy_level"]
+            cues_by_song[sid].append(
+                MikCue(
+                    time_sec=float(cue["time"] or 0.0),
+                    energy_level=int(energy) if energy is not None else None,
+                    name=cue["name"] or None,
+                )
+            )
+        return cues_by_song
+
+    def _tracks_from_mik11_rows(
+        self,
+        playlist: MikPlaylist,
+        rows: list[sqlite3.Row],
+        cues_by_song: dict[int, list[MikCue]],
+    ) -> MikPlaylistTracks:
         paths: list[str] = []
         metadata: dict[str, MikTrackMeta] = {}
         cues: dict[str, list[MikCue]] = {}
@@ -181,7 +311,46 @@ class MikReader:
                 ),
             )
             cues[path] = list(cues_by_song.get(row["Z_PK"], []))
-
         return MikPlaylistTracks(
             playlist=playlist, paths=paths, metadata=metadata, cues=cues
         )
+
+    def _tracks_from_mik12_rows(
+        self,
+        playlist: MikPlaylist,
+        rows: list[sqlite3.Row],
+        cues_by_song: dict[int, list[MikCue]],
+    ) -> MikPlaylistTracks:
+        paths: list[str] = []
+        metadata: dict[str, MikTrackMeta] = {}
+        cues: dict[str, list[MikCue]] = {}
+        for row in rows:
+            path = _mik12_song_path(row["file_path"], row["mac_bookmark"])
+            if not path:
+                continue
+            paths.append(path)
+            bpm = row["tempo"]
+            metadata[path] = MikTrackMeta(
+                title=row["name"] or None,
+                artist=row["artist"] or None,
+                album=row["album"] or None,
+                genre=row["genre"] or None,
+                key=row["key"] or None,
+                bpm=float(bpm) if bpm is not None else None,
+                bitrate=int(row["bitrate"]) if row["bitrate"] is not None else None,
+                sample_rate=(
+                    int(row["sample_rate"]) if row["sample_rate"] is not None else None
+                ),
+            )
+            cues[path] = list(cues_by_song.get(row["id"], []))
+        return MikPlaylistTracks(
+            playlist=playlist, paths=paths, metadata=metadata, cues=cues
+        )
+
+
+def _mik12_song_path(file_path: str | None, bookmark: bytes | None) -> str | None:
+    if file_path:
+        cleaned = str(file_path).strip()
+        if cleaned:
+            return normalize_path(cleaned)
+    return extract_mik_path(bookmark)

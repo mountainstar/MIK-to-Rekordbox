@@ -17,7 +17,7 @@ to add a `mik-sync` command in Terminal (symlink in /usr/local/bin).
 
 Before syncing (database method — recommended)
 ----------------------------------------------
-• Mixed In Key 11 with your playlists
+• Mixed In Key 11 or 12 with your playlists
 • Rekordbox 6/7 with the same music files in your library
 • Quit Rekordbox completely (Cmd+Q) before clicking Sync
 
