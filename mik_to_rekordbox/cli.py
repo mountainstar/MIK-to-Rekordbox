@@ -134,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--mik-db",
         type=Path,
         default=DEFAULT_MIK_DB,
-        help=f"Path to Collection11.mikdb (default: {DEFAULT_MIK_DB})",
+        help=f"Path to the Mixed In Key database (default: {DEFAULT_MIK_DB})",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

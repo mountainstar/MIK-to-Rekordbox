@@ -13,7 +13,7 @@ If SmartScreen warns you, click "More info" → "Run anyway" (first time only).
 
 Before syncing (database method — recommended)
 ----------------------------------------------
-• Mixed In Key 11 with your playlists
+• Mixed In Key 11 or 12 with your playlists
 • Rekordbox 6/7 with the same music files in your library
 • Fully quit Rekordbox before clicking Sync
 
@@ -28,8 +28,9 @@ Synced playlists appear under "MIK Sync" in Rekordbox.
 
 Default paths
 -------------
-• MIK database: %LOCALAPPDATA%\Mixedinkey\Collection11.mikdb
-  (or under Mixed In Key — the app searches common locations)
+• MIK 12 database: %LOCALAPPDATA%\MixedInKey\MIK12\store.mik12db
+• MIK 11 database: %LOCALAPPDATA%\Mixedinkey\Collection11.mikdb
+  (the app searches common Mixed In Key locations)
 • Rekordbox XML: %USERPROFILE%\Documents\rekordbox\rekordbox.xml
 
 Project: https://github.com/mountainstar/MIK-to-Rekordbox

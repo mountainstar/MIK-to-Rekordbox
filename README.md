@@ -4,11 +4,11 @@
   <img src="assets/readme-icon.png" alt="MIK to Rekordbox app icon" width="128">
 </p>
 
-Sync **Mixed In Key 11** playlists into **Rekordbox**, preserving track order from your MIK crate.
+Sync **Mixed In Key 11 and 12** playlists into **Rekordbox**, preserving track order from your MIK crate.
 
-MIK stores playlists in `Collection11.mikdb` (SQLite). This tool reads that database and creates matching playlists in Rekordbox by matching file paths. Synced playlists appear under a **MIK Sync** folder in Rekordbox.
+MIK 11 stores playlists in `Collection11.mikdb`. MIK 12 stores them in `store.mik12db`. Both are SQLite databases. This tool reads that database and creates matching playlists in Rekordbox by matching file paths. Synced playlists appear under a **MIK Sync** folder in Rekordbox.
 
-**Platforms:** macOS 12+ and Windows 10+ (MIK 11 + Rekordbox 6/7). Your tracks must already be in the Rekordbox library (same files MIK analyzed).
+**Platforms:** macOS 12+ and Windows 10+ (MIK 11/12 + Rekordbox 6/7). Your tracks must already be in the Rekordbox library (same files MIK analyzed).
 
 ---
 
@@ -34,7 +34,7 @@ No Python install required for release builds.
 
 Reopen Rekordbox — playlists are under **MIK Sync**.
 
-> If a playlist you just created in MIK does not appear, switch to another playlist in MIK (or wait a few seconds) so MIK saves to `Collection11.mikdb`, then click **Refresh**.
+> If a playlist you just created in MIK does not appear, switch to another playlist in MIK (or wait a few seconds) so MIK saves the library database, then click **Refresh**.
 
 ---
 
@@ -116,7 +116,7 @@ python mik_sync.py gui
 | `--no-import-missing` | Skip importing tracks not already in Rekordbox |
 | `--no-sync-cues` | DB only: skip copying MIK energy cue points |
 | `--no-replace-cues` | DB only: only add memory cues when none exist (default replaces) |
-| `--mik-db PATH` | Custom path to `Collection11.mikdb` |
+| `--mik-db PATH` | Custom path to `store.mik12db` or `Collection11.mikdb` |
 | `--dry-run` | Preview track counts only |
 | `--no-restore-hidden` | DB only: skip clearing Rekordbox “missing” flag |
 | `--no-parent-folder` | Put playlists at root instead of **MIK Sync** |
@@ -201,7 +201,8 @@ See [.github/workflows/release.yml](.github/workflows/release.yml). Manual workf
 
 | Item | macOS | Windows |
 |------|-------|---------|
-| MIK database | `~/Library/Application Support/Mixedinkey/Collection11.mikdb` | `%LOCALAPPDATA%\Mixedinkey\Collection11.mikdb` (also searches `Mixed In Key` folders) |
+| MIK 12 database | `~/Library/MixedInKey/MIK12/store.mik12db` | `%LOCALAPPDATA%\MixedInKey\MIK12\store.mik12db` (also searches AppData variants) |
+| MIK 11 database | `~/Library/Application Support/Mixedinkey/Collection11.mikdb` | `%LOCALAPPDATA%\Mixedinkey\Collection11.mikdb` (also searches `Mixed In Key` folders) |
 | Rekordbox XML export | `~/Documents/rekordbox/rekordbox.xml` | `%USERPROFILE%\Documents\rekordbox\rekordbox.xml` |
 | XML sync output | `~/Documents/rekordbox/rekordbox_mik_sync.xml` | `%USERPROFILE%\Documents\rekordbox\rekordbox_mik_sync.xml` |
 | Rekordbox database | `~/Library/Pioneer/rekordbox/master.db` | `%APPDATA%\Pioneer\rekordbox\master.db` (via pyrekordbox) |
@@ -212,7 +213,7 @@ Override MIK location with `--mik-db` if needed.
 
 ## How matching works
 
-1. Read ordered file paths from MIK (`Z_1SONGS` + bookmark blobs).
+1. Read ordered file paths from MIK (MIK 12: `collection_songs` + `songs.file_path`; MIK 11: `Z_1SONGS` + bookmark blobs).
 2. Normalize paths and look them up in Rekordbox (XML `Location` or DB `FolderPath`).
 3. Build the playlist with Rekordbox track IDs in the same order.
 
